@@ -1,10 +1,15 @@
-# DeadOrPocket Compute Cartridge — Hardware & PCB Specification (Rev A)
+# DeadOrPocket Compute Cartridge — Hardware & PCB Specification (Rev B · LiPo Power Path)
 
 **Target FPGA:** Intel Cyclone V **`5CEBA5F23C8N`** (29,080 ALMs · 446 M10K · 150 DSP · 6 PLLs · FBGA-484 `23 × 23 mm`) — **100% pin-compatible drop-in upgrade path to `5CEBA7F23C8N`** (56,480 ALMs · 686 M10K · 156 DSP · same `F23` FBGA-484 footprint!).
 
 <p align="center">
-  <img src="cartridge_pcb_3d.png" alt="DeadOrPocket Compute Cartridge Rev A — 3D PCB Render" width="760">
+  <img src="cartridge_pcb_3d.gif" alt="DeadOrPocket Compute Cartridge Rev B — animated 3D PCB render (top and bottom side)" width="720">
 </p>
+<p align="center"><em>Animated 3D render of the Rev B board, generated from the real KiCad outline + CPL placements by <a href="../hardware/render/render_pcb_gif.py"><code>hardware/render/render_pcb_gif.py</code></a> (all 126 placed parts, 0 courtyard overlaps).</em></p>
+<p align="center">
+  <img src="cartridge_assembly_3d.gif" alt="DeadOrPocket Compute Cartridge Rev B — exploded assembly: front shell, PCB, gap pad + aluminium spreader, 503035 LiPo, rear shell" width="720">
+</p>
+<p align="center"><em>Exploded assembly (<code>render_pcb_gif.py --assembly</code>): front shell → PCB → BGA gap pad + 0.5 mm aluminium spreader + Kapton → 503035 LiPo (BAT/NTC/GND to J4) → rear shell with battery ribs and top-edge vents.</em></p>
 <p align="center">
   <img src="pocket_cartridge_rear_3d.png" alt="DeadOrPocket Compute Cartridge inserted into Analogue Pocket (Rear 3D Render)" width="760">
 </p>
@@ -13,7 +18,7 @@
 ![DeadOrPocket Compute Cartridge 6-Layer ENIG PCB Floorplan](cartridge_pcb_layout.svg)
 
 ### Production Hardware Files ([`hardware/`](../hardware/))
-- **Production RS-274X Gerber Fabrication Archive (ZIP):** [`hardware/gerbers/DeadOrPocket_Cartridge_RevA_Gerbers.zip`](../hardware/gerbers/DeadOrPocket_Cartridge_RevA_Gerbers.zip) · [`Release/DeadOrPocket_Cartridge_RevA_Gerbers.zip`](../Release/DeadOrPocket_Cartridge_RevA_Gerbers.zip)
+- **Rev A Illustrative RS-274X Gerber Archive (ZIP, not routed — see §8):** [`hardware/gerbers/DeadOrPocket_Cartridge_RevA_Gerbers.zip`](../hardware/gerbers/DeadOrPocket_Cartridge_RevA_Gerbers.zip) · [`Release/DeadOrPocket_Cartridge_RevA_Gerbers.zip`](../Release/DeadOrPocket_Cartridge_RevA_Gerbers.zip)
 - **Gerber & Drill Layer Documentation & Ordering Guide:** [`hardware/gerbers/README.md`](../hardware/gerbers/README.md)
 - **Quartus-Verified Locked FBGA-484 Pinout (77/77 Balls):** [`src/cart_fpga/cart_pinout.tcl`](../src/cart_fpga/cart_pinout.tcl)
 - **KiCad 8 Project, Schematic & 6-Layer PCB Floorplan:** [`hardware/deadorpocket_cart/`](../hardware/deadorpocket_cart/) (`deadorpocket_cart.kicad_pro`, `deadorpocket_cart.kicad_sch`, `deadorpocket_cart.kicad_pcb`)
@@ -27,18 +32,23 @@
 
 ```mermaid
 flowchart TB
-    subgraph PWR["Dual-Source Power Tree (Zero Overload on Pocket 200 mA Rail)"]
-        P5V["Pocket Slot Pin 1: +5V (max 200 mA / 1.0 W)"]
-        USBC["Auxiliary USB-C 5V Input (up to 1.5 A, Dock & Handheld Boost)"]
-        OR["Ideal-Diode Power Mux (TPS2116 / LM66200)<br/>Auto-prefers USB-C when attached; current-limited on Slot 5V"]
-        B11["TPS62825A Buck #1<br/>1.10V @ 2.0A (VCCINT)"]
-        B25["TPS62825A Buck #2<br/>2.50V @ 0.5A (VCCA / PLL)"]
-        B33["TPS62825A Buck #3<br/>3.30V @ 1.5A (VCCIO / SDRAM / SD)"]
-        P5V --> OR
+    subgraph PWR["Rev B Power Path (Pocket slot never above 150 mA)"]
+        P5V["Pocket Slot Pin 1: +5V"]
+        EF["TPS2552 eFuse<br/>180 mA hard backstop"]
+        USBC["Aux USB-C 5V (Dock / charger)"]
+        OR["TPS2116 priority mux<br/>USB-C > Slot"]
+        CHG["BQ24075 charger + dynamic power path<br/>ILIM 150 mA (slot) / 500 mA (USB-C via Q1)<br/>battery supplement · SYSOFF when no input"]
+        BAT["1S LiPo 503035 · 500 mAh<br/>10k NTC -> TS (charge 0-45 °C)"]
+        B11["TPS62825A buck<br/>1.10 V (VCC)"]
+        B25["TPS62825A buck<br/>2.50 V (VCCAUX / VCCA_FPLL)"]
+        B33["TPS63802 buck-boost<br/>3.30 V (VCCIO / VCCPD / VCCPGM, SDRAM, SD)"]
+        P5V --> EF --> OR
         USBC --> OR
-        OR --> B11
-        OR --> B25
-        OR --> B33
+        OR --> CHG
+        BAT <--> CHG
+        CHG --> B11
+        CHG --> B25
+        CHG --> B33
     end
 
     subgraph CART["DeadOrPocket Compute Cartridge PCB (4-Layer / 6-Layer ENIG)"]
@@ -69,7 +79,7 @@ All 30 active bus signals operate strictly at **3.3V LVCMOS** (`VCCIO = 3.3V` on
 
 | Pocket Edge Pin | APF Signal (`apf_top.v`) | Dir (Pocket View) | DeadOrPocket Signal | Electrical Notes |
 |---:|---|---|---|---|
-| **1** | `VCC` | Power Out | `+5V_SLOT` (200 mA max) | Feeds TPS2116 `IN1` via Schottky/ideal-diode + 200 mA eFuse |
+| **1** | `VCC` | Power Out | `+5V_SLOT` | TPS2552 180 mA eFuse → TPS2116 `IN2` → BQ24075 (ILIM 148 mA) |
 | **2** | `cart_tran_bank0[7]` | Pocket → Cart | **`BUS_CLK` (31.969 MHz)** | Routed to Cyclone V dedicated global clock input (`CLK*p`) |
 | **3** | `cart_tran_bank0[6]` | Pocket → Cart | **`BUS_DIR`** | `0` = Cart TX, `1` = Pocket TX (CH3 VBlank); Cart releases Hi-Z immediately |
 | **4** | `cart_tran_bank0[5]` | Pocket → Cart | **`VSYNC_PULSE`** | 1-cycle VBlank strobe (57.47 Hz) |
@@ -85,23 +95,58 @@ All 30 active bus signals operate strictly at **3.3V LVCMOS** (`VCCIO = 3.3V` on
 
 ---
 
-## 3. Power Budget & Mandatory Safety Design
+## 3. Power Budget (Quartus-Measured) & Rev B Battery Power Path
 
-### Estimated Power Consumption (`5CEBA5F23C8` @ 25/50/100 MHz)
-- **Cyclone V `5CEBA5F23C8` Core (`1.1V` `VCCINT`):** ~550–750 mW typical under active Model 2A 3D load (~0.65 A @ 1.1V).
-- **Cyclone V I/O + PLL (`2.5V` / `3.3V`):** ~150–200 mW.
-- **2× 64 MB SDR SDRAM (`IS42S16320F-6TL` @ 100 MHz):** ~180–280 mW active (only one chip selected at a time via `CS_n` / `~CS_n`!).
-- **MicroSD (idle after boot) + TCXO + Buck losses (~93% eff.):** ~80–120 mW.
-- **Total Cartridge Power:** **~0.95 W – 1.35 W** (exceeds the Pocket slot's conservative 5V / 200 mA = **1.0 W** limit during peak loads!).
+### 3.1 FPGA power — Quartus Prime 25.1 Power Analyzer on the placed & routed `cart_deadorpocket` (Model 2A-CRX)
 
-### Dual-Rail Power Architecture (Safe for Both Handheld & Dock)
-1. **Mandatory Current Limiting on Slot Pin 1 (`+5V_SLOT`):** Protected by an active current-limit switch (`TPS2552` set to **180 mA** max) so the cartridge can **never** brown out or damage the Analogue Pocket's internal cartridge power rail.
-2. **Side-Mounted USB-C Auxiliary Power Port (5V / 500 mA–1.5 A):** Feeds an automatic priority power mux (**`TPS2116`** with seamless switchover and reverse-current blocking). When plugged into an Analogue Dock (via a short USB-A→USB-C jumper from the Dock's rear USB port!) or a compact USB-C power bank / clip-on LiPo pack, **100% of cartridge power is drawn from USB-C (`0 mA` from the Pocket slot!)**.
-3. **High-Efficiency Synchronous Bucks (`3 × TPS62825A`, 2.2 MHz, `1.5×1.5 mm` QFN):**
-   - `1.10 V` (`VCCINT` / `VCCPGM`, 2 A)
-   - `2.50 V` (`VCCA_FPLL` / `VCCPD`, 0.5 A, ferrite-bead isolated for low PLL jitter)
-   - `3.30 V` (`VCCIO` all banks + Dual SDRAM + MicroSD + Flash + TCXO, 1.5 A)
-4. **Power-On Sequencing:** `2.5V` & `3.3V` PG pins enable `1.1V` (or monotonic ramp < 10 ms per Intel Cyclone V datasheet) with a `TPS3808` voltage supervisor holding `nCONFIG` / `ext_rst_n` low until all 3 rails are stable.
+| Scenario | Total | Core dynamic | Core static | I/O | VCC 1.1 V | VCCAUX 2.5 V | Tj |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Vectorless (Quartus default), Ta 25 °C | **579 mW** | 296 mW | 234 mW | 50 mW | 313 mA | 69.5 mA | 29 °C |
+| 12.5 % uniform toggle rate | 566 mW | 289 mW | 234 mW | 43 mW | — | — | — |
+| 25 % uniform toggle rate, Ta 25 °C | 726 mW | 423 mW | 234 mW | 69 mW | 430 mA | 69.5 mA | 30 °C |
+| **25 % toggle, Ta 45 °C, no heat sink, still air** | **747 mW** | 423 mW | 255 mW | 69 mW | **446 mA** | 70.5 mA | **58 °C** |
+
+Fit: 24,311 / 29,080 ALMs (84 %), 190 M10K, 13 DSP; worst setup slack +1.653 ns, worst hold +0.122 ns, TNS 0.000 ns in all 4 corners.
+Confidence is *Low* (no simulation VCD); re-run `quartus_pow --input_vcd` with a Verilator trace of a real game for a tighter number.
+
+Rail notes confirmed by the power model: `VCCPD` is modelled at **3.3 V** (required with 3.3-V LVTTL I/O) and `VCCPGM` at 1.8–3.3 V.
+**Both go on the 3.3 V rail** — earlier revisions of this document wrongly listed `VCCPGM` on 1.1 V and `VCCPD` on 2.5 V.
+
+### 3.2 Board-level budget at the 5 V input (FPGA rails from Quartus; SDRAM/TCXO/SD/converter figures are datasheet estimates)
+
+| | 1.1 V | 2.5 V | 3.3 V (FPGA I/O + 2× SDRAM + TCXO + SD + LEDs) | **5 V input** |
+|---|---:|---:|---:|---:|
+| Typical | 313 mA | 79 mA | 122 mA | **≈ 1.10 W / 220 mA** |
+| Worst (25 % toggle, 45 °C, MicroSD streaming a ROM) | 446 mA | 80 mA | 265 mA | **≈ 1.81 W / 362 mA** |
+
+**The Pocket slot alone cannot run the cartridge:** the 180 mA eFuse allows 0.9 W, i.e. 1.2× short in the typical case and 2× short in the worst case. Rev A would brown out (eFuse current-limit → rail collapse → FPGA reconfig loop) whenever USB-C was not plugged in.
+
+### 3.3 Rev B solution — slot-limited input + LiPo battery supplement
+
+1. **`U7` TPS2552 (180 mA) stays as the hard backstop** on Pocket pin 1.
+2. **`U6` TPS2116** still prefers USB-C over the slot and feeds **`U12` BQ24075** (charger with dynamic power-path management).
+3. **Input current limit:** `R32` = 10.5 kΩ → `1550 AΩ / 10.5 kΩ` = **148 mA** (max ≈ 163 mA with ±10 % tolerance, always below the 180 mA eFuse). When USB-C VBUS is present, `Q1` (2N7002) adds `R33` = 4.42 kΩ in parallel → 3.11 kΩ → **498 mA** (USB 2.0 default power).
+4. **Battery supplement:** whenever the load exceeds the input limit, the BQ24075 tops up `OUT` from the battery automatically. The slot provides ≈ 0.65 W, the battery the rest.
+5. **Battery:** 1S LiPo **503035** (5.0 × 30 × 35 mm, ~500 mAh / 1.85 Wh) with protection board and **10 kΩ NTC**. Connected to `J4` (JST-SH 3-pin: BAT+/NTC/GND), NTC → `TS` so charging stops outside 0–45 °C. Charge current `R28` = 3.57 kΩ → 250 mA (0.5 C).
+6. **Auto-off:** `PGOOD` (low when an input is present) pulled up to BAT by `R34` drives **`SYSOFF`**. With no slot or USB-C power, the battery is disconnected and the cartridge turns off with the Pocket, so it never drains in a drawer.
+7. **3.3 V rail is a TPS63802 buck-boost (`U10`)** so it stays in regulation down to a 3.0 V battery; 1.1 V and 2.5 V remain TPS62825A bucks (fine from 3.0–4.4 V).
+
+| Mode | Slot | Battery delta (typ / worst) | Runtime on 500 mAh (90 % usable) |
+|---|---:|---:|---:|
+| Handheld, Pocket slot only + LiPo | ≤ 0.74 W | −0.44 W / −1.15 W | **≈ 3.8 h typical / ≈ 1.5 h worst** |
+| USB-C (Dock / charger) attached | 0 W | charges at up to 250 mA | unlimited |
+
+### 3.4 Mechanical / thermal integration
+
+The LiPo lives in the rear (component-side) half of the shell, above the Pocket lip, stacked as: PCB → BGA → 0.5 mm gap pad → 0.5 mm aluminium spreader (≈ 34 × 35 mm, spreads the 0.75 W hot spot) → Kapton → LiPo. The rear bulge grows from 11.5 mm to **14.6 mm** (`cart_upper_t`), with four corner ribs holding the pack and six vents on the top edge ([`deadorpocket_cart_shell.scad`](../hardware/shell/deadorpocket_cart_shell.scad)). The rear half is mirrored in the SCAD output so its side openings line up once it is flipped over the PCB.
+
+### 3.5 Further power reductions (firmware/RTL, optional)
+- Put the idle SDRAM chip in power-down: needs a second `CKE` ball (one per chip); saves ~60–90 mW.
+- Default the 4 status LEDs off after boot: saves ~15–25 mW.
+- Stop `clk_cpu`/`clk_sys` via clock enables during the APF menu/pause.
+
+### 3.6 Power-on sequencing
+`2.5V` & `3.3V` PG pins enable `1.1V` (or monotonic ramp < 10 ms per Intel Cyclone V datasheet), with a `TPS3808` voltage supervisor holding `nCONFIG` / `ext_rst_n` low until all 3 rails are stable.
 
 ---
 
@@ -138,13 +183,19 @@ To support **100% of the Sega Model 2 & Model 2A-CRX library** (including 90.75 
 | `Y1` | 50.000 MHz 3.3V Low-Jitter Oscillator | `ASE-50.000MHZ-LC-T` (`3.2×2.5 mm`) | 1 | ~$1.20 |
 | `U6` | Dual-Input Priority Power Mux (5V Slot / USB-C) | `TPS2116DRLR` | 1 | ~$1.10 |
 | `U7` | Precision 180 mA Current-Limit Switch (Slot 5V) | `TPS2552DBVR` | 1 | ~$0.90 |
-| `U8–U10` | 2A High-Efficiency Synchronous Buck (`1.1V/2.5V/3.3V`) | `TPS62825ADMQ` + `1.0 µH` inductors | 3 | ~$1.10 |
+| `U8, U9` | 2A Synchronous Buck (`1.1V` / `2.5V`) | `TPS62825ADMQ` + `1.0 µH` inductors | 2 | ~$1.10 |
+| `U10` | 2A Buck-Boost (`3.3V`, battery down to 3.0 V) | `TPS63802DLAR` + `0.47 µH` inductor | 1 | ~$1.60 |
+| `U12` | 1S LiPo Charger + Dynamic Power Path (ILIM, SYSOFF) | `BQ24075RGTR` (QFN-16 3×3) | 1 | ~$1.90 |
+| `Q1` | ILIM switch for USB-C (150 → 500 mA) | `2N7002` (SOT-23) | 1 | ~$0.02 |
+| `J4` | Battery connector (BAT+ / NTC / GND) | JST `SM03B-SRSS-TB` | 1 | ~$0.20 |
+| `BT1` | 1S LiPo 503035, 500 mAh, PCM + 10 kΩ NTC (hand-assembled) | generic 503035 3-wire | 1 | ~$4.00 |
+| — | Gap pad 0.5 mm + Al spreader 0.5 mm (~34×35 mm) + Kapton | hand-assembled | 1 | ~$1.50 |
 | `U11` | Voltage Supervisor / Reset Generator | `TPS3808G01DBVR` | 1 | ~$0.85 |
 | `J1` | Push-Push MicroSD Card Slot | `DM3D-SF` (Hirose) | 1 | ~$1.20 |
 | `J2` | USB-C Power-Only Receptacle (5.1 kΩ CC1/CC2) | `USB4125-GF-A` (GCT) | 1 | ~$0.60 |
-| `R*, C*` | 33 Ω series arrays, 0402 X7R BGA decoupling, LEDs | Standard 0402 passives | ~85 | ~$3.50 |
+| `R*, C*, D*` | 33 Ω arrays, 42× 0402 decoupling, 17× bulk caps, 4 LEDs + 1 kΩ, ILIM/ISET resistors | Standard passives (one CPL row each) | ~110 | ~$4.00 |
 | `PCB` | 6-Layer 1.0 mm ENIG + 30° chamfered edge fingers | JLCPCB / PCBWay (qty 5) | 1 | ~$8.00 |
-| | **Estimated Total Prototype Cost (per board, qty 5)** | | | **~$62** |
+| | **Estimated Total Prototype Cost (per board, qty 5)** | | | **~$73** |
 
 ---
 
@@ -185,6 +236,15 @@ The complete **Sega Model 2A-CRX Compute Cartridge FPGA** ([`src/cart_fpga/cart_
 ---
 
 ## 8. PCB Production Gerber Archive & JLCPCB Manufacturing Guide
+
+> [!WARNING]
+> **Do not order these Gerbers for a working board yet.** The Rev A archive is drawn procedurally by
+> [`tools/export_gerbers.py`](../tools/export_gerbers.py) (hard-coded illustrative traces), not exported from a routed
+> design: `deadorpocket_cart.kicad_pcb` is a placement floorplan with no pads, tracks, vias or zones, and the schematic has
+> labels but no symbols/wires (KiCad 10 ERC: 77 unconnected labels). It also predates the Rev B battery power path and
+> placement fixes. Next step for a fabricable Rev B: draw the schematic, assign real footprints (with 3D models), route
+> the 6-layer board in KiCad and export Gerbers/BOM/CPL from it.
+
 
 The production-ready manufacturing package is available directly in the repository:
 - **Gerbers Archive (ZIP):** [`hardware/gerbers/DeadOrPocket_Cartridge_RevA_Gerbers.zip`](../hardware/gerbers/DeadOrPocket_Cartridge_RevA_Gerbers.zip)

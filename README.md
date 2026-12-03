@@ -17,15 +17,24 @@ All **three complete FPGA bitstreams** of the hybrid **DeadOrPocket** system are
 - **Compute Cartridge FPGA — Sega Model 2A-CRX (`cart_deadorpocket`, `5CEBA5F23C8N` · 77 Balls Locked):** `i960_top` full FPU + `m2_cpu_bridge` + `m2_copro` 4K TGP + `m2_geo` / `m2_geometry` + `m2_2a_sound` (68000 + SCSP + DSP) + `m2_315_5649` + real SD/SDHC SPI boot loader (`m2_sd_loader`) + 128 MB dual-chip `m2_sdram` + `m2_cart_host` — **84% ALMs (`24,311 / 29,080`)**, **43% M10K**, **9% DSP**, **`+1.653 ns` worst setup slack (`0.000 ns` TNS)**.
 - **Compute Cartridge FPGA — Sega Model 2 Original (`cart_deadorpocket_m2`, `5CEBA5F23C8N` · Exact Same 77-Pin PCB):** `i960_top` + `m2_copro` 2K + `m2_geometry` + **`m2_sound_board` (68000 + YM3438 + 2× MultiPCM)** + **`m2_ioz80` (TV80 Type 1 & Type 2) + `m2_ioboard`** + real `m2_sd_loader` + 128 MB dual `m2_sdram` + `m2_cart_host` (for *Daytona USA*, *Virtua Cop*, *Desert Tank*) — **85% ALMs (`24,794 / 29,080`)**, **45% M10K**, **12% DSP**, **`+1.679 ns` worst setup slack (`0.000 ns` TNS)**.
 - **Complete Hardware & PCB Fabrication Package ([`hardware/`](hardware/), [`docs/CARTRIDGE_HARDWARE.md`](docs/CARTRIDGE_HARDWARE.md)):**
-  - **Production Gerbers Archive (ZIP):** [`DeadOrPocket_Cartridge_RevA_Gerbers.zip`](hardware/gerbers/DeadOrPocket_Cartridge_RevA_Gerbers.zip) (Mirror: [`Release/DeadOrPocket_Cartridge_RevA_Gerbers.zip`](Release/DeadOrPocket_Cartridge_RevA_Gerbers.zip)) with all 13 standard RS-274X copper/mask/silk/paste/outline layers + Excellon PTH/NPTH drills + `.gbrjob` stackup metadata.
+  - **Rev A Gerbers Archive (ZIP, illustrative — not exported from a routed board, see [CARTRIDGE_HARDWARE.md §8](docs/CARTRIDGE_HARDWARE.md)):** [`DeadOrPocket_Cartridge_RevA_Gerbers.zip`](hardware/gerbers/DeadOrPocket_Cartridge_RevA_Gerbers.zip) (Mirror: [`Release/DeadOrPocket_Cartridge_RevA_Gerbers.zip`](Release/DeadOrPocket_Cartridge_RevA_Gerbers.zip)) with all 13 standard RS-274X copper/mask/silk/paste/outline layers + Excellon PTH/NPTH drills + `.gbrjob` stackup metadata.
   - **Manufacturing Specs:** 6-Layer 1.0 mm ENIG PCB (`JLC06101H-3313`), 32 gold edge fingers (1.50 mm pitch) with **30° chamfer bevel**, locked 77-ball FBGA-484 pinout ([`cart_pinout.tcl`](src/cart_fpga/cart_pinout.tcl)), KiCad 8 schematic/PCB floorplan ([`hardware/deadorpocket_cart/`](hardware/deadorpocket_cart/)), JLCPCB SMT BOM & CPL ([`bom_jlcpcb.csv`](hardware/bom_jlcpcb.csv)), and 3D-printable OpenSCAD shell ([`deadorpocket_cart_shell.scad`](hardware/shell/deadorpocket_cart_shell.scad)).
   - **Pin-Compatible Upgrade Path:** Drop-in upgrade from `5CEBA5F23C8N` (`29,080` ALMs) to `5CEBA7F23C8N` (`56,480` ALMs) with identical ballout.
 - **Analogue Pocket Render FPGA (`src/fpga/`, `5CEBA4F23C8`):** Unmodified `m2_raster3d` (bilinear + mip + 2,560 quads) + `m2_video` + Dual Cellular PSRAM Ping-Pong FB + 8-port SDRAM + 30-pin Cart Bus PHY v2 at **57% ALMs (`10,563 / 18,480`)**, **98% M10K (`303 / 308`)**, **83% DSP (`55 / 66`)**, and **`0.000 ns` TNS across all 4 corners**.
 
 <p align="center">
-  <img src="docs/cartridge_pcb_3d.png" alt="DeadOrPocket Compute Cartridge Rev A — 3D PCB Render (6-Layer ENIG, Cyclone V 5CEBA5F23C8N, 128 MB Dual SDR SDRAM)" width="760">
+  <img src="docs/cartridge_pcb_3d.gif" alt="DeadOrPocket Compute Cartridge Rev B — animated 3D PCB render" width="720">
 </p>
-<p align="center"><em>3D hardware render of the <strong>DeadOrPocket Compute Cartridge Rev A</strong> (57.5 × 76.0 mm 6-layer ENIG PCB): central Intel Cyclone V <code>5CEBA5F23C8N</code> (FBGA-484), dual 64 MB ISSI <code>IS42S16320F-6TL</code> SDRAMs, 3× buck power tree, side USB-C auxiliary power, 33 Ω series bus damping bank, and chamfered gold edge fingers.</em></p>
+<p align="center"><em>Animated 3D render of the <strong>DeadOrPocket Compute Cartridge Rev B</strong> (57.5 × 76.0 mm 6-layer ENIG), generated from the KiCad outline + JLCPCB CPL by <a href="hardware/render/render_pcb_gif.py"><code>hardware/render/render_pcb_gif.py</code></a>: Cyclone V <code>5CEBA5F23C8N</code>, dual 64 MB SDRAMs, BQ24075 LiPo power path, side USB-C, MicroSD/flash/Tag-Connect on the bottom side.</em></p>
+
+<p align="center">
+  <img src="docs/cartridge_assembly_3d.gif" alt="DeadOrPocket Compute Cartridge Rev B — exploded assembly with LiPo and 3D-printed shell" width="720">
+</p>
+<p align="center"><em>Exploded assembly: front shell → PCB → gap pad + aluminium spreader → 500 mAh 503035 LiPo → rear shell (<a href="hardware/shell/deadorpocket_cart_shell.scad"><code>deadorpocket_cart_shell.scad</code></a>).</em></p>
+
+### Power: Quartus-Measured Budget & Rev B Battery Power Path
+
+Quartus Power Analyzer on the routed Model 2A-CRX bitstream: **579 mW** FPGA (vectorless, 25 °C) up to **747 mW** (25 % toggle, 45 °C, no heat sink, Tj 58 °C). The whole board needs **≈ 1.10 W typical / ≈ 1.81 W worst** at 5 V, more than the Pocket slot can supply through the 180 mA eFuse (0.9 W). Rev B therefore adds a **BQ24075 power path**: the slot is limited to 148 mA (500 mA when USB-C is attached) and a **500 mAh LiPo in the rear shell** covers the difference (≈ 3.8 h typical handheld play, charges from USB-C, auto-off with the Pocket). Full breakdown in [`docs/CARTRIDGE_HARDWARE.md` §3](docs/CARTRIDGE_HARDWARE.md).
 
 <p align="center">
   <img src="docs/pocket_cartridge_rear_3d.png" alt="DeadOrPocket Compute Cartridge inserted into Analogue Pocket (Rear 3D Render)" width="760">

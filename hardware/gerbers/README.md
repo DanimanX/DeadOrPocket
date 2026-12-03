@@ -1,5 +1,14 @@
 # DeadOrPocket Compute Cartridge (Rev A) — PCB Fabrication Files
 
+> [!WARNING]
+> **Do not order these Gerbers for a working board yet.** The Rev A archive is drawn procedurally by
+> [`tools/export_gerbers.py`](../../tools/export_gerbers.py) (hard-coded illustrative traces), not exported from a routed
+> design: `deadorpocket_cart.kicad_pcb` is a placement floorplan with no pads, tracks, vias or zones, and the schematic has
+> labels but no symbols/wires (KiCad 10 ERC: 77 unconnected labels). It also predates the Rev B battery power path and
+> placement fixes. Next step for a fabricable Rev B: draw the schematic, assign real footprints (with 3D models), route
+> the 6-layer board in KiCad and export Gerbers/BOM/CPL from it.
+
+
 This directory contains the production-ready RS-274X Extended Gerber and Excellon NC Drill files for the **DeadOrPocket Sega Model 2 & Model 2A-CRX Compute Cartridge**.
 
 ### PCB Specifications

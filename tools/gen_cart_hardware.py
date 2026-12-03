@@ -11,6 +11,7 @@ Generates:
 """
 
 import csv
+import html
 import json
 import os
 import uuid
@@ -130,38 +131,108 @@ assert len({p[1] for p in PINOUT}) == 77, "Duplicate ball location!"
 #    Upper housing (above slot):  y = 38.0 .. 76.0 mm (FPGA, Dual SDRAM, Power, USB-C, MicroSD)
 # =============================================================================
 
+# Rev B: one placement per physical part (KiCad board coordinates, mm, y down, origin (100,100)).
+# Each group = (comment, footprint, MPN, manufacturer, LCSC, unit USD, notes, [(designator, placement)]).
+V = "VERIFY"   # LCSC number not yet confirmed in the JLCPCB parts library
+
+def T(x, y, rot=0):  return (x, y, "top", rot)
+def B(x, y, rot=0):  return (x, y, "bottom", rot)
+
+def series(prefix, start, places):
+    return [(f"{prefix}{start + i}", p) for i, p in enumerate(places)]
+
+GROUPS = [
+    # comment, footprint, mpn, manufacturer, lcsc, usd, notes, [(ref, placement)]
+    ("5CEBA5F23C8N", "Package_BGA:BGA-484_23.0x23.0mm_Layout22x22_P1.0mm", "5CEBA5F23C8N", "Altera/Intel", "C2061276", 36.00,
+     "Cyclone V 29K ALMs (pin-compat 5CEBA7F23C8N)", [("U1", T(128.75, 128.0))]),
+    ("IS42S16320F-6TL", "Package_SO:TSOP-II-54_22.2x10.16mm_P0.8mm", "IS42S16320F-6TL", "ISSI", "C265178", 4.50,
+     "64 MB (32Mx16) SDR SDRAM Bank 0 (CS#) / Bank 1 (~CS#)", [("U2", T(117.5, 108.5)), ("U3", T(141.5, 108.5))]),
+    ("W25Q64JVSSIQ", "Package_SO:SOIC-8_5.23x5.23mm_P1.27mm", "W25Q64JVSSIQ", "Winbond", "C179171", 0.65,
+     "64 Mbit QSPI ASx4 FPGA Config Flash (3.3V)", [("U4", B(146.0, 128.0, 90))]),
+    ("SN74LVC1G04DBVR", "Package_TO_SOT_SMD:SOT-23-5", "SN74LVC1G04DBVR", "TI", "C7829", 0.12,
+     "Dual-SDRAM ~CS_n inverter (moved to bottom, between SDRAM CS pins)", [("U5", B(129.5, 112.0))]),
+    ("TPS2116DRLR", "Package_TO_SOT_SMD:SOT-5X3-8_1.6x2.1mm_P0.5mm", "TPS2116DRLR", "TI", "C2926942", 1.10,
+     "Priority power mux: IN1 = USB-C, IN2 = Pocket slot (via U7) -> U12 IN", [("U6", T(148.0, 144.0))]),
+    ("TPS2552DBVR", "Package_TO_SOT_SMD:SOT-23-6", "TPS2552DBVR", "TI", "C138809", 0.85,
+     "180 mA hard eFuse on Pocket +5V (backstop above U12 150 mA ILIM)", [("U7", T(148.0, 152.0))]),
+    ("TPS62825ADMQ", "Package_SON:Texas_S-PWSON-N6_1.5x1.5mm", "TPS62825ADMQR", "TI", "C2918268", 0.95,
+     "Buck 1.10V/2A (VCCINT) and 2.50V (VCCAUX/VCCA_FPLL)", [("U8", T(108.5, 120.0)), ("U9", T(108.5, 127.0))]),
+    ("TPS63802DLAR", "Package_SON:Texas_DLA0010A_VSON-10_2x3mm_P0.5mm", "TPS63802DLAR", "TI", V, 1.60,
+     "Buck-boost 3.30V/2A (VCCIO+VCCPD+VCCPGM, SDRAM, SD): regulates down to 3.0V LiPo", [("U10", T(108.5, 134.0))]),
+    ("TPS3808G01DBVR", "Package_TO_SOT_SMD:SOT-23-6", "TPS3808G01DBVR", "TI", "C133118", 0.80,
+     "Power-good reset supervisor -> nCONFIG/ext_rst_n", [("U11", T(111.5, 141.0))]),
+    ("BQ24075RGTR", "Package_DFN_QFN:Texas_RGT0016C_EP1.6x1.6mm", "BQ24075RGTR", "TI", V, 1.90,
+     "1S LiPo charger + dynamic power path: ILIM 150 mA (slot) / 500 mA (USB-C), battery supplement, SYSOFF",
+     [("U12", T(112.0, 149.0))]),
+    ("2N7002", "Package_TO_SOT_SMD:SOT-23", "2N7002", "CJ", "C8545", 0.02,
+     "Switches R33 in parallel with R32 when USB-C VBUS present (ILIM 150 -> 500 mA)", [("Q1", T(116.0, 145.0))]),
+    ("50.000MHz 3.3V Oscillator", "Oscillator:Oscillator_SMD_3225-4Pin_3.2x2.5mm", "ASE-50.000MHZ-LC-T", "Abracon", "C167794", 1.15,
+     "50 MHz -> FPGA H13 (moved clear of U2)", [("Y1", T(113.5, 116.5))]),
+    ("DM3D-SF MicroSD", "Connector_Card:microSD_HC_Hirose_DM3D-SF", "DM3D-SF", "Hirose", "C111196", 1.15,
+     "Push-pull MicroSD boot slot (left edge)", [("J1", B(108.5, 114.0, 270))]),
+    ("USB4125-GF-A USB-C", "Connector_USB:USB_C_Receptacle_GCT_USB4125-GF-A", "USB4125-GF-A", "GCT", "C283540", 0.55,
+     "Aux 5V power-only USB-C (right edge)", [("J2", T(154.0, 131.0, 90))]),
+    ("TC2050-IDC-NL JTAG", "Connector:Tag-Connect_TC2050-IDC-NL_2x05_P1.27mm", "PCB-FOOTPRINT-ONLY", "Tag-Connect", "DNP", 0.00,
+     "10-pin JTAG pogo pads (DNP / uncheck in SMT)", [("J3", B(146.0, 139.0))]),
+    ("JST SH 3-pin", "Connector_JST:JST_SH_SM03B-SRSS-TB_1x03-1MP_P1.00mm_Horizontal", "SM03B-SRSS-TB(LF)(SN)", "JST", V, 0.18,
+     "BT1 LiPo pack connector: BAT+ / 10k NTC (-> U12 TS) / GND", [("J4", T(155.0, 116.0, 90))]),
+    ("EVQ-P7J01P Reset", "Button_Switch_SMD:SW_SPST_Panasonic_EVQPL_3.3x2.9", "EVQ-P7J01P", "Panasonic", "C318884", 0.25,
+     "Recessed side reset button", [("SW1", T(151.0, 120.0))]),
+    ("1.0uH 3.3A Inductor", "Inductor_SMD:L_2520_1008Metric", "DFE252012F-1R0M=P2", "Murata", "C435392", 0.22,
+     "Buck inductors 1.1V / 2.5V", [("L1", T(112.5, 120.0)), ("L2", T(112.5, 127.0))]),
+    ("0.47uH 3.7A Inductor", "Inductor_SMD:L_2520_1008Metric", "DFE252012F-R47M=P2", "Murata", V, 0.25,
+     "TPS63802 buck-boost inductor (3.3V)", [("L3", T(112.5, 134.0))]),
+    ("600R@100MHz Ferrite", "Inductor_SMD:L_0603_1608Metric", "BLM18AG601SN1D", "Murata", "C14709", 0.03,
+     "VCCA_FPLL / VCCAUX 2.5V isolation", [("FB1", T(102.5, 124.0, 90)), ("FB2", T(102.5, 129.0, 90))]),
+    ("33R x4 Array (0402)", "Resistor_SMD:R_Array_Concave_4x0402", "YC124-JR-0733RL", "YAGEO", "C177134", 0.04,
+     "Series damping on 30-pin bus", series("RN", 1, [T(116.0 + 3.5 * i, 155.0) for i in range(8)])),
+    ("2.00k 1% 0402", "Resistor_SMD:R_0402_1005Metric", "RC0402FR-072KL", "YAGEO", "C25879", 0.01,
+     "Cyclone V RREF (ball A1)", [("R1", B(119.0, 132.0))]),
+    ("5.1k 1% 0402", "Resistor_SMD:R_0402_1005Metric", "RC0402FR-075K1L", "YAGEO", "C25905", 0.01,
+     "USB-C CC1/CC2 Rd", [("R2", T(148.0, 134.0)), ("R3", T(148.0, 129.0))]),
+    ("150k 1% 0402", "Resistor_SMD:R_0402_1005Metric", "RC0402FR-07150KL", "YAGEO", "C25819", 0.01,
+     "TPS2552 ILIM = 180 mA", [("R4", T(144.5, 152.0))]),
+    ("100k 1% 0402", "Resistor_SMD:R_0402_1005Metric", "RC0402FR-07100KL", "YAGEO", "C25741", 0.01,
+     "R5 CART_VALID pull-down; R34 U12 PGOOD->SYSOFF pull-up to BAT; R35 Q1 gate pull-down",
+     [("R5", T(115.0, 152.5)), ("R34", T(109.0, 145.5)), ("R35", T(118.5, 147.5))]),
+    ("10k 1% 0402", "Resistor_SMD:R_0402_1005Metric", "RC0402FR-0710KL", "YAGEO", "C25744", 0.01,
+     "nCONFIG/nSTATUS/CONF_DONE/SOFT_RST_N pulls",
+     series("R", 6, [T(142.5, 120.0 + 2 * i) for i in range(8)])),
+    ("47k 1% 0402", "Resistor_SMD:R_0402_1005Metric", "RC0402FR-0747KL", "YAGEO", "C25792", 0.01,
+     "MicroSD SPI pull-ups", series("R", 14, [B(103.0 + 2 * i, 123.0) for i in range(4)])),
+    ("Feedback dividers 0402", "Resistor_SMD:R_0402_1005Metric", "RC0402FR-07xxKL", "YAGEO", "C25744", 0.01,
+     "U8/U9/U10 VOUT feedback (values per datasheet)",
+     series("R", 18, [T(110.5, yb + s) for yb in (120.0, 127.0, 134.0) for s in (-2.3, 2.3)])),
+    ("1k 1% 0402", "Resistor_SMD:R_0402_1005Metric", "0402WGF1001TCE", "UNI-ROYAL", "C11702", 0.01,
+     "LED current limit (~1.3 mA per LED at 3.3V)", series("R", 24, [B(122.0 + 2.2 * i, 101.8) for i in range(4)])),
+    ("3.57k 1% 0402", "Resistor_SMD:R_0402_1005Metric", "RC0402FR-073K57L", "YAGEO", V, 0.01,
+     "U12 ISET: 890 AOhm / 3.57k = 250 mA charge (0.5C on 500 mAh)", [("R28", T(110.5, 152.0))]),
+    ("10.5k 1% 0402", "Resistor_SMD:R_0402_1005Metric", "RC0402FR-0710K5L", "YAGEO", V, 0.01,
+     "U12 ILIM base: 1550 AOhm / 10.5k = 148 mA (max 163 mA < 180 mA eFuse)", [("R32", T(109.0, 152.0))]),
+    ("4.42k 1% 0402", "Resistor_SMD:R_0402_1005Metric", "RC0402FR-074K42L", "YAGEO", V, 0.01,
+     "U12 ILIM USB-C add-on via Q1: 10.5k || 4.42k = 3.11k -> 498 mA", [("R33", T(118.5, 145.0))]),
+    ("100nF 16V X7R 0402", "Capacitor_SMD:C_0402_1005Metric", "CL05B104KO5NNNC", "Samsung", "C1525", 0.01,
+     "BGA (30) + dual SDRAM (12) decoupling, bottom side",
+     series("C", 1, [B(121.0 + 3.1 * i, 120.0 + 4.0 * j) for j in range(5) for i in range(6)]
+                    + [B(x, y) for y in (105.0, 111.5) for x in (118.0, 121.0, 124.0)]
+                    + [B(x, y) for y in (105.0, 111.5) for x in (134.0, 137.0, 140.0)])),
+    ("10uF 10V X5R 0603", "Capacitor_SMD:C_0603_1608Metric", "CL10A106KP8NNNC", "Samsung", "C19702", 0.02,
+     "Buck in/out (12) + U12 IN (C55)",
+     series("C", 43, [T(x, yb + s, 90) for yb in (120.0, 127.0, 134.0) for x in (104.5, 115.5) for s in (-1.2, 1.2)])
+     + [("C55", T(108.0, 148.5, 90))]),
+    ("22uF 10V X5R 0805", "Capacitor_SMD:C_0805_2012Metric", "CL21A226MPQNNNE", "Samsung", "C45783", 0.04,
+     "U6 5V hold-up, U12 OUT, 1.1V core bulk, U12 BAT",
+     [("C56", T(144.0, 144.0, 90)), ("C57", T(116.0, 150.0, 90)), ("C58", T(115.5, 137.5, 90)), ("C59", T(106.5, 152.5, 90))]),
+    ("0603 Status LED", "LED_SMD:LED_0603_1608Metric", "19-217/GHC-YR1S2/3T", "Everlight", "C72043", 0.02,
+     "D1-D4: PLL / SDRAM / CPU / BUS_TX", series("D", 1, [T(122.0 + 2.2 * i, 101.8) for i in range(4)])),
+]
+
+
+# Flattened view used by the KiCad / CPL writers: CPL origin = lower-left board corner.
 BOM = [
-    # (Ref, Value, Footprint, MPN, Manufacturer, LCSC, Qty, UnitUSD, Layer, X_mm, Y_mm, Rot, Notes)
-    ("U1",  "5CEBA5F23C8N",         "Package_BGA:BGA-484_23.0x23.0mm_Layout22x22_P1.0mm", "5CEBA5F23C8N",        "Altera/Intel", "C2061276", 1, 36.00, "top",    28.75, 48.0,   0, "Cyclone V 29K ALMs (pin-compat 5CEBA7F23C8N)"),
-    ("U2",  "IS42S16320F-6TL",      "Package_SO:TSOP-II-54_22.2x10.16mm_P0.8mm",          "IS42S16320F-6TL",     "ISSI",         "C265178",  1,  4.50, "top",    17.50, 67.5,   0, "64 MB (32Mx16) SDR SDRAM Bank 0 (CS# direct)"),
-    ("U3",  "IS42S16320F-6TL",      "Package_SO:TSOP-II-54_22.2x10.16mm_P0.8mm",          "IS42S16320F-6TL",     "ISSI",         "C265178",  1,  4.50, "top",    41.50, 67.5,   0, "64 MB (32Mx16) SDR SDRAM Bank 1 (~CS#)"),
-    ("U4",  "W25Q64JVSSIQ",         "Package_SO:SOIC-8_5.23x5.23mm_P1.27mm",              "W25Q64JVSSIQ",        "Winbond",      "C179171",  1,  0.65, "bottom", 46.00, 48.0,  90, "64 Mbit QSPI ASx4 FPGA Config Flash (3.3V)"),
-    ("U5",  "SN74LVC1G04DBVR",      "Package_TO_SOT_SMD:SOT-23-5",                        "SN74LVC1G04DBVR",     "TI",           "C7829",    1,  0.12, "top",    29.50, 64.0,   0, "Single Inverter for Dual-SDRAM ~CS_n (<2.5ns)"),
-    ("U6",  "TPS2116DRLR",          "Package_TO_SOT_SMD:SOT-5X3-8_1.6x2.1mm_P0.5mm",      "TPS2116DRLR",         "TI",           "C2926942", 1,  1.10, "top",    48.00, 32.0,   0, "Dual-Input Priority Power Mux (USB-C > Slot 5V)"),
-    ("U7",  "TPS2552DBVR",          "Package_TO_SOT_SMD:SOT-23-6",                        "TPS2552DBVR",         "TI",           "C138809",  1,  0.85, "top",    48.00, 24.0,   0, "180 mA Precision eFuse Limiter on Pocket +5V"),
-    ("U8",  "TPS62825ADMQ",         "Package_SON:Texas_S-PWSON-N6_1.5x1.5mm",             "TPS62825ADMQR",       "TI",           "C2918268", 1,  0.95, "top",     8.50, 56.0,   0, "Buck #1: 1.10V @ 2.0A (VCCINT)"),
-    ("U9",  "TPS62825ADMQ",         "Package_SON:Texas_S-PWSON-N6_1.5x1.5mm",             "TPS62825ADMQR",       "TI",           "C2918268", 1,  0.95, "top",     8.50, 49.0,   0, "Buck #2: 2.50V @ 0.5A (VCCA_FPLL / VCC_AUX)"),
-    ("U10", "TPS62825ADMQ",         "Package_SON:Texas_S-PWSON-N6_1.5x1.5mm",             "TPS62825ADMQR",       "TI",           "C2918268", 1,  0.95, "top",     8.50, 42.0,   0, "Buck #3: 3.30V @ 1.5A (VCCIO / SDRAM / SD)"),
-    ("U11", "TPS3808G01DBVR",       "Package_TO_SOT_SMD:SOT-23-6",                        "TPS3808G01DBVR",      "TI",           "C133118",  1,  0.80, "top",     8.50, 35.0,   0, "Power-Good Reset Supervisor -> nCONFIG/ext_rst_n"),
-    ("Y1",  "50.000MHz 3.3V TCXO",  "Oscillator:Oscillator_SMD_3225-4Pin_3.2x2.5mm",      "ASE-50.000MHZ-LC-T",  "Abracon",      "C167794",  1,  1.15, "top",    10.00, 62.5,   0, "50.000 MHz +/-25ppm Oscillator -> FPGA H13"),
-    ("J1",  "DM3D-SF MicroSD",      "Connector_Card:microSD_HC_Hirose_DM3D-SF",           "DM3D-SF",             "Hirose",       "C111196",  1,  1.15, "bottom",  8.50, 62.0, 270, "Push-Pull MicroSD Boot Slot (Left edge)"),
-    ("J2",  "USB4125-GF-A USB-C",   "Connector_USB:USB_C_Receptacle_GCT_USB4125-GF-A",    "USB4125-GF-A",        "GCT",          "C283540",  1,  0.55, "top",    54.00, 45.0,  90, "Aux 5V Power-Only USB-C Port (Right edge)"),
-    ("J3",  "TC2050-IDC-NL JTAG",   "Connector:Tag-Connect_TC2050-IDC-NL_2x05_P1.27mm",   "PCB-FOOTPRINT-ONLY",  "Tag-Connect",  "DNP",      1,  0.00, "bottom", 46.00, 37.0,   0, "10-Pin No-Legs JTAG Pogo Pads (DNP / Uncheck in SMT)"),
-    ("SW1", "EVQ-P7J01P Reset",     "Button_Switch_SMD:SW_SPST_Panasonic_EVQPL_3.3x2.9",  "EVQ-P7J01P",          "Panasonic",    "C318884",  1,  0.25, "top",    51.00, 56.0,   0, "Recessed Side Tactile Reset Button"),
-    ("L1",  "1.0uH 3.3A Inductor",  "Inductor_SMD:L_2520_1008Metric",                     "DFE252012F-1R0M=P2",  "Murata",       "C435392",  3,  0.22, "top",    13.50, 56.0,   0, "Buck Inductors L1/L2/L3 for 1.1V/2.5V/3.3V (Murata C435392)"),
-    ("FB1", "600R@100MHz Ferrite",  "Inductor_SMD:L_0603_1608Metric",                     "BLM18AG601SN1D",      "Murata",       "C14709",   2,  0.03, "top",    13.50, 49.0,   0, "VCCA_FPLL 2.5V Low-Noise PLL Filter"),
-    ("RN1", "33R x4 Array (0402)",  "Resistor_SMD:R_Array_Concave_4x0402",                "YC124-JR-0733RL",     "YAGEO",        "C177134",  8,  0.04, "top",    28.75, 22.0,   0, "RN1-RN8: 33 Ohm Series Damping on 30-Pin Bus"),
-    ("R1",  "2.00k 1% 0402",        "Resistor_SMD:R_0402_1005Metric",                     "RC0402FR-072KL",      "YAGEO",        "C25879",   1,  0.01, "bottom", 20.00, 44.0,   0, "Cyclone V RREF (Ball A1) Precision Reference"),
-    ("R2",  "5.1k 1% 0402",         "Resistor_SMD:R_0402_1005Metric",                     "RC0402FR-075K1L",     "YAGEO",        "C25905",   2,  0.01, "top",    50.00, 42.0,   0, "USB-C CC1/CC2 5.1k Rd Pull-Downs (5V UFP)"),
-    ("R3",  "150k 1% 0402",         "Resistor_SMD:R_0402_1005Metric",                     "RC0402FR-07150KL",    "YAGEO",        "C25819",   1,  0.01, "top",    44.50, 24.0,   0, "TPS2552 ILIM = 180 mA Hard Current Limit"),
-    ("R4",  "100k 1% 0402",         "Resistor_SMD:R_0402_1005Metric",                     "RC0402FR-07100KL",    "YAGEO",        "C25741",   1,  0.01, "top",    15.00, 22.0,   0, "CART_VALID (Pin 31) Boot Idle Pull-Down"),
-    ("R5",  "10k 1% 0402",          "Resistor_SMD:R_0402_1005Metric",                     "RC0402FR-0710KL",     "YAGEO",        "C25744",   8,  0.01, "top",    42.00, 48.0,   0, "nCONFIG/nSTATUS/CONF_DONE/SOFT_RST_N Pulls"),
-    ("R6",  "47k 1% 0402",          "Resistor_SMD:R_0402_1005Metric",                     "RC0402FR-0747KL",     "YAGEO",        "C25792",   4,  0.01, "bottom", 14.00, 60.0,   0, "MicroSD SPI Pull-Ups"),
-    ("R7",  "Feedback Dividers",    "Resistor_SMD:R_0402_1005Metric",                     "RC0402FR-07xxKL",     "YAGEO",        "C25744",   6,  0.01, "top",    11.50, 48.0,   0, "TPS62825A VOUT Feedback Networks (1.1/2.5/3.3V)"),
-    ("C1",  "100nF 16V X7R 0402",   "Capacitor_SMD:C_0402_1005Metric",                    "CL05B104KO5NNNC",     "Samsung",      "C1525",   42,  0.01, "bottom", 28.75, 48.0,   0, "BGA + Dual SDRAM High-Freq Decoupling Grid"),
-    ("C2",  "10uF 10V X5R 0603",    "Capacitor_SMD:C_0603_1608Metric",                    "CL10A106KP8NNNC",     "Samsung",      "C19702",  12,  0.02, "top",    11.00, 52.0,   0, "Buck Input/Output & Bulk Rail Decoupling"),
-    ("C3",  "22uF 10V X5R 0805",    "Capacitor_SMD:C_0805_2012Metric",                    "CL21A226MPQNNNE",     "Samsung",      "C45783",   4,  0.04, "top",    44.00, 32.0,   0, "5V Mux Hold-Up + 1.1V Core Bulk Tank"),
-    ("D1",  "0603 Status LEDs x4",  "LED_SMD:LED_0603_1608Metric",                        "19-217/GHC-YR1S2/3T", "Everlight",    "C72043",   4,  0.02, "top",    22.00, 73.5,   0, "D1-D4: PLL / SDRAM / CPU / BUS_TX Indicators"),
+    (ref, comment, fp, mpn, mfr, lcsc, 1, usd, side, x - 100.0, 176.0 - y, rot, notes)
+    for comment, fp, mpn, mfr, lcsc, usd, notes, parts in GROUPS
+    for ref, (x, y, side, rot) in parts
 ]
 
 
@@ -199,16 +270,19 @@ def write_pinout_tcl():
 def write_bom_and_cpl():
     hw_dir = ROOT / "hardware"
     hw_dir.mkdir(parents=True, exist_ok=True)
-
+    seen = set()
     bom_path = hw_dir / "bom_jlcpcb.csv"
+    total = 0.0
     with bom_path.open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["Comment", "Designator", "Footprint", "Manufacturer Part", "Manufacturer", "LCSC Part #", "Qty", "Est. Unit USD", "Notes"])
-        total = 0.0
-        for ref, val, fp, mpn, mfg, lcsc, qty, usd, layer, x, y, rot, notes in BOM:
-            w.writerow([val, ref, fp, mpn, mfg, lcsc, qty, f"{usd:.2f}", notes])
-            total += qty * usd
-    print(f"[OK] Wrote {bom_path} (Components subtotal: ${total:.2f} + ~$8.00 6L ENIG PCB = ~${total + 8.0:.2f}/board)")
+        for comment, fp, mpn, mfr, lcsc, usd, notes, parts in GROUPS:
+            refs = [r for r, _ in parts]
+            assert not seen & set(refs), f"duplicate designator in {refs}"
+            seen |= set(refs)
+            w.writerow([comment, ",".join(refs), fp, mpn, mfr, lcsc, len(refs), f"{usd:.2f}", notes])
+            total += len(refs) * usd
+    print(f"[OK] Wrote {bom_path} ({len(seen)} designators, components subtotal ${total:.2f} + ~$8.00 6L ENIG PCB)")
 
     cpl_path = hw_dir / "cpl_jlcpcb.csv"
     with cpl_path.open("w", newline="") as f:
@@ -216,7 +290,7 @@ def write_bom_and_cpl():
         w.writerow(["Designator", "Mid X", "Mid Y", "Layer", "Rotation"])
         for ref, val, fp, mpn, mfg, lcsc, qty, usd, layer, x, y, rot, notes in BOM:
             w.writerow([ref, f"{x:.2f}mm", f"{y:.2f}mm", layer, rot])
-    print(f"[OK] Wrote {cpl_path}")
+    print(f"[OK] Wrote {cpl_path} ({len(BOM)} placements)")
 
 
 def write_kicad_project():
@@ -433,9 +507,10 @@ def write_kicad_project():
         "U1": (23.0, 23.0), "U2": (22.2, 10.2), "U3": (22.2, 10.2),
         "U4": (5.3, 6.2),   "U5": (3.0, 3.0),   "U6": (2.5, 2.5),
         "U7": (3.0, 3.0),   "U8": (2.0, 2.0),   "U9": (2.0, 2.0),
-        "U10": (2.0, 2.0),  "U11": (3.0, 3.0),  "Y1": (3.2, 2.5),
+        "U10": (2.0, 3.0),  "U11": (3.0, 3.0),  "Y1": (3.2, 2.5),
         "J1": (14.5, 15.0), "J2": (9.0, 7.5),   "J3": (6.5, 3.5),
-        "SW1": (3.5, 3.0),
+        "SW1": (3.5, 3.0),  "U12": (3.0, 3.0),  "Q1": (3.0, 3.0),
+        "J4": (7.0, 4.2),
     }
     for ref, val, fp, mpn, mfg, lcsc, qty, usd, layer, x, y, rot, notes in BOM:
         if ref not in sizes:
@@ -443,12 +518,14 @@ def write_kicad_project():
         bw, bh = sizes[ref]
         ly = "F.Cu" if layer == "top" else "B.Cu"
         silk = "F.SilkS" if layer == "top" else "B.SilkS"
+        mir = "" if layer == "top" else " (justify mirror)"
+        fab = "F.Fab" if layer == "top" else "B.Fab"   # Value text on Fab, not silkscreen
         ky = oy + (h_mm - y)
         kx = ox + x
         pcb.append(f'  (footprint "{fp}" (layer "{ly}") (uuid "{uid()}")')
         pcb.append(f'    (at {kx:.2f} {ky:.2f} {rot})')
-        pcb.append(f'    (property "Reference" "{ref}" (at 0 {-bh/2 - 1.2:.2f} 0) (layer "{silk}") (uuid "{uid()}") (effects (font (size 1 1) (thickness 0.15))))')
-        pcb.append(f'    (property "Value" "{val}" (at 0 {bh/2 + 1.2:.2f} 0) (layer "{silk}") (uuid "{uid()}") (effects (font (size 0.8 0.8) (thickness 0.12))))')
+        pcb.append(f'    (property "Reference" "{ref}" (at 0 {-bh/2 - 1.2:.2f} 0) (layer "{silk}") (uuid "{uid()}") (effects{mir} (font (size 1 1) (thickness 0.15))))')
+        pcb.append(f'    (property "Value" "{val}" (at 0 {bh/2 + 1.2:.2f} 0) (layer "{fab}") (uuid "{uid()}") (effects{mir} (font (size 0.8 0.8) (thickness 0.12))))')
         pcb.append(f'    (fp_rect (start {-bw/2:.2f} {-bh/2:.2f}) (end {bw/2:.2f} {bh/2:.2f}) (stroke (width 0.15) (type solid)) (fill none) (layer "{silk}") (uuid "{uid()}"))')
         pcb.append('  )')
 
@@ -479,9 +556,20 @@ cart_lower_h  = 39.0;   // Portion inserted inside Analogue Pocket slot
 cart_upper_h  = 40.0;   // Extended upper housing above Pocket top lip (like GB Camera)
 cart_total_h  = cart_lower_h + cart_upper_h; // 79.0 mm total
 cart_lower_t  = 7.8;    // Standard GB/GBC cartridge thickness (keeps 5V sense switch active!)
-cart_upper_t  = 11.5;   // Extra headroom above Pocket for BGA heatsink + USB-C + MicroSD
+cart_upper_t  = 14.6;   // Rear bulge above the Pocket: BGA + 0.5 mm gap pad + 0.5 mm Al spreader + LiPo 503035 (5.0 mm)
+                        // (was 11.5 before the Rev B battery power path)
 wall          = 1.6;
 pcb_t         = 1.0;
+
+// Rev B: 1S LiPo pack (503035, 5.0 x 30 x 35 mm, ~500 mAh, 3-wire with 10k NTC) in the rear half,
+// stacked over the component side: PCB top -> BGA (2.1) -> gap pad (0.5) -> Al spreader (0.5) -> Kapton -> LiPo.
+// Shell coordinates: x from the left wall, y from the bottom (edge-finger) end. PCB x = KiCad x - 98.5, y = 177 - KiCad y.
+bat_l         = 35.0;   // along x
+bat_w         = 30.0;   // along y
+bat_t         = 5.0;
+bat_x0        = 13.5;   // KiCad x 112 .. 147
+bat_y0        = 46.0;   // KiCad y 101 .. 131 (entirely in the upper housing, outside the Pocket)
+rib_h         = 2.5;
 
 module half_shell(is_front = true) {
     difference() {
@@ -517,6 +605,12 @@ module half_shell(is_front = true) {
                     cylinder(h = wall + 1.0, d = 2.0);
             }
         }
+        // Rear half: vent slots on the top edge above the BGA/battery stack + JST-SH cable notch
+        if (!is_front) {
+            for (i = [0:5])
+                translate([16.0 + i*5.0, cart_total_h - wall - 0.5, wall + 1.0])
+                    cube([2.0, wall + 1.0, cart_upper_t - cart_lower_t/2 - wall - 2.0]);
+        }
         // M2.5 screw bosses through-holes
         for (mx = [7.5, cart_w - 7.5]) {
             translate([mx, 35.5, -0.5]) cylinder(h = 15.0, d = is_front ? 2.6 : 2.1);
@@ -524,9 +618,23 @@ module half_shell(is_front = true) {
     }
 }
 
+// Battery retention: four L-shaped corner ribs on the inside of the rear (thick) half
+module battery_ribs() {
+    c = 0.3; // clearance around the pack
+    for (cx = [0, 1], cy = [0, 1]) {
+        x = bat_x0 - c - 1.2 + cx * (bat_l + 2*c + 1.2);
+        y = bat_y0 - c - 1.2 + cy * (bat_w + 2*c + 1.2);
+        translate([x, y + (cy ? -4.8 : 0), wall]) cube([1.2, 6.0, rib_h]);
+        translate([x + (cx ? -4.8 : 0), y, wall]) cube([6.0, 1.2, rib_h]);
+    }
+}
+
 // Render front & back halves side-by-side ready for slicing
 translate([0, 0, 0])          half_shell(true);
-translate([cart_w + 8, 0, 0]) half_shell(false);
+// The rear half is printed interior-up and flipped over the PCB component side at assembly, so it is
+// modelled in PCB top-view coordinates and mirrored here; otherwise its USB-C / microSD / reset
+// openings and the battery bay end up on the wrong side once closed.
+translate([2*cart_w + 8, 0, 0]) mirror([1, 0, 0]) { half_shell(false); battery_ribs(); }
 """
     path = shell_dir / "deadorpocket_cart_shell.scad"
     path.write_text(scad)
@@ -557,7 +665,7 @@ def write_pcb_svg():
         '  </defs>',
         '  <rect width="860" height="540" rx="12" fill="url(#bg)"/>',
         '  <text x="430" y="30" fill="#f0f6fc" font-size="16" font-weight="bold" text-anchor="middle">DeadOrPocket Compute Cartridge — 6-Layer ENIG PCB Floorplan (57.5 × 76.0 mm)</text>',
-        '  <text x="430" y="48" fill="#8b949e" font-size="11" text-anchor="middle">Intel Cyclone V 5CEBA5F23C8N (FBGA-484) · 128 MB Dual SDR SDRAM · TPS2552 + TPS2116 Safe Dual Power · 32-Pin Pocket Edge</text>',
+        '  <text x="430" y="48" fill="#8b949e" font-size="11" text-anchor="middle">Rev B · Intel Cyclone V 5CEBA5F23C8N · 128 MB Dual SDRAM · BQ24075 LiPo Power Path (slot ≤150 mA) · 32-Pin Edge</text>',
     ]
 
     # PCB outline polygon
@@ -593,7 +701,7 @@ def write_pcb_svg():
     svg.append(f'  <rect x="{ux+3:.1f}" y="{uy+15:.1f}" width="8" height="{uh-30:.1f}" fill="#3fb950" opacity="0.85" rx="2"/>')
     svg.append(f'  <text x="{ux+uw/2:.1f}" y="{uy+uh/2-8:.1f}" fill="#f0f6fc" font-size="11" font-weight="bold" text-anchor="middle">U1: 5CEBA5F23C8N</text>')
     svg.append(f'  <text x="{ux+uw/2:.1f}" y="{uy+uh/2+6:.1f}" fill="#8b949e" font-size="9" text-anchor="middle">Cyclone V FBGA-484</text>')
-    svg.append(f'  <text x="{ux+uw/2:.1f}" y="{uy+uh/2+19:.1f}" fill="#3fb950" font-size="9" text-anchor="middle">82% ALMs · 0.000 TNS</text>')
+    svg.append(f'  <text x="{ux+uw/2:.1f}" y="{uy+uh/2+19:.1f}" fill="#3fb950" font-size="9" text-anchor="middle">84% ALMs · 0.000 TNS</text>')
 
     # U2 & U3 Dual 64 MB SDR SDRAMs (TSOP-54)
     for label, cx_mm in [("U2: 64MB SDRAM (CS#)", 17.5), ("U3: 64MB SDRAM (~CS#)", 41.5)]:
@@ -604,10 +712,10 @@ def write_pcb_svg():
 
     # Power Tree (Left) + Mux/eFuse (Right) + USB-C + MicroSD (dashed bottom)
     svg.append(f'  <rect x="{px(2.5):.1f}" y="{py(59.0):.1f}" width="{12.5*S:.1f}" height="{25.0*S:.1f}" fill="#2b1b12" stroke="#f0883e" stroke-width="1.3" rx="3"/>')
-    svg.append(f'  <text x="{px(8.75):.1f}" y="{py(54.5):.1f}" fill="#ffa657" font-size="8.5" font-weight="bold" text-anchor="middle">3× TPS62825</text>')
+    svg.append(f'  <text x="{px(8.75):.1f}" y="{py(54.5):.1f}" fill="#ffa657" font-size="8.5" font-weight="bold" text-anchor="middle">2× TPS62825</text>')
     svg.append(f'  <text x="{px(8.75):.1f}" y="{py(50.5):.1f}" fill="#f0f6fc" font-size="8" text-anchor="middle">1.1V / 2.5V</text>')
-    svg.append(f'  <text x="{px(8.75):.1f}" y="{py(46.5):.1f}" fill="#f0f6fc" font-size="8" text-anchor="middle">3.3V Bucks</text>')
-    svg.append(f'  <text x="{px(8.75):.1f}" y="{py(40.0):.1f}" fill="#8b949e" font-size="7.5" text-anchor="middle">+ TPS3808</text>')
+    svg.append(f'  <text x="{px(8.75):.1f}" y="{py(46.5):.1f}" fill="#f0f6fc" font-size="8" text-anchor="middle">+ TPS63802 3.3V</text>')
+    svg.append(f'  <text x="{px(8.75):.1f}" y="{py(40.0):.1f}" fill="#8b949e" font-size="7.5" text-anchor="middle">+ TPS3808 · BQ24075</text>')
 
     # USB-C Right Edge
     svg.append(f'  <rect x="{px(50.0):.1f}" y="{py(49.5):.1f}" width="{8.5*S:.1f}" height="{9.0*S:.1f}" fill="#21262d" stroke="#f78166" stroke-width="1.5" rx="2"/>')
@@ -639,13 +747,15 @@ def write_pcb_svg():
         ("  L5 (In4, 0.5oz) : Solid GND Reference Plane", "#8b949e", False),
         ("  L6 (Bot, 1oz)   : MicroSD, W25Q64JV Flash, JTAG, 42× 0402 Caps", "#3fb950", False),
         ("", "#c9d1d9", False),
-        ("CORE CHIPS & PROTOTYPE BOM (~$63/board, qty 5)", "#d2a8ff", True),
+        ("CORE CHIPS & PROTOTYPE BOM (~$73/board, qty 5)", "#d2a8ff", True),
         ("  U1    : Cyclone V 5CEBA5F23C8N (FBGA-484, 29K ALMs)   ~$36.00", "#f0f6fc", False),
         ("  U2,U3 : 2× ISSI IS42S16320F-6TL (128 MB SDR SDRAM)    ~$9.00", "#f0f6fc", False),
         ("  U4    : Winbond W25Q64JVSSIQ (64Mb ASx4 Flash)        ~$0.65", "#c9d1d9", False),
         ("  U5    : TI SN74LVC1G04DBVR (Dual-SDRAM ~CS# Inv)      ~$0.12", "#c9d1d9", False),
         ("  U6,U7 : TI TPS2116 + TPS2552 (USB-C Mux + 180mA Lim)  ~$1.95", "#ffa657", False),
-        ("  U8-10 : 3× TI TPS62825A (1.1V / 2.5V / 3.3V Bucks)    ~$2.85", "#ffa657", False),
+        ("  U12,Q1: TI BQ24075 LiPo Power Path (ILIM 150/500 mA)  ~$1.92", "#ffa657", False),
+        ("  BT1   : 1S LiPo 503035 500 mAh + NTC (rear shell bay)  ~$4.00", "#ffa657", False),
+        ("  U8-10 : 2× TPS62825A (1.1/2.5V) + TPS63802 (3.3V B-B) ~$3.50", "#ffa657", False),
         ("  U11   : TI TPS3808G01 (Power-Good Supervisor)         ~$0.80", "#c9d1d9", False),
         ("  Y1    : Abracon ASE-50.000MHz-LC-T (3.3V TCXO)        ~$1.15", "#c9d1d9", False),
         ("  J1,J2 : Hirose DM3D-SF MicroSD + GCT USB4125 USB-C    ~$1.70", "#c9d1d9", False),
@@ -659,8 +769,8 @@ def write_pcb_svg():
     y_txt = 95
     for line, col, bold in specs:
         weight = ' font-weight="bold"' if bold else ''
-        svg.append(f'  <text x="{panel_x + 12}" y="{y_txt}" fill="{col}" font-size="9.5"{weight}>{line}</text>')
-        y_txt += 16.5
+        svg.append(f'  <text x="{panel_x + 12}" y="{y_txt}" fill="{col}" font-size="9.5"{weight}>{html.escape(line, quote=False)}</text>')
+        y_txt += 15.5
 
     svg.append('</svg>')
     path.write_text("\n".join(svg) + "\n")
